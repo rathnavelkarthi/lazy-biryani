@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { requireAdmin } from "@/lib/auth-server";
 
 export async function GET() {
   try {
@@ -20,6 +21,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  // C2 fix: Admin authorization required to add products
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+
   try {
     const body = await request.json();
     const { id, name, slug, price, originalPrice, description, spiceLevel, image, tag, available } = body;
@@ -65,6 +72,12 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  // C2 fix: Admin authorization required to update products/prices
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+
   try {
     const body = await request.json();
     const { id, ...updates } = body;
@@ -103,6 +116,12 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  // C2 fix: Admin authorization required to delete products
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     let id = searchParams.get("id");

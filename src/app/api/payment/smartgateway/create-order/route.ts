@@ -5,6 +5,7 @@ import {
   sanitizeCustomerId,
 } from "@/lib/smartgateway";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { requireAuth } from "@/lib/auth-server";
 import { products as catalogProducts } from "@/lib/products";
 
 interface OrderLineItem {
@@ -60,13 +61,19 @@ async function computeOrderTotal(items: OrderLineItem[]): Promise<number | null>
 }
 
 export async function POST(request: Request) {
+  // Require authenticated session
+  const auth = await requireAuth(request);
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+
   try {
     const body = await request.json();
-    const { orderId, amount, customerId, customerEmail, customerPhone, items, address } = body;
+    const { orderId, amount, customerPhone, items, address } = body;
 
-    if (!orderId || !amount || !customerId) {
+    if (!orderId || !amount) {
       return NextResponse.json(
-        { error: "Missing required fields: orderId, amount, and customerId are required." },
+        { error: "Missing required fields: orderId and amount are required." },
         { status: 400 }
       );
     }
@@ -91,6 +98,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid amount" }, { status: 400 });
     }
 
+    const customerId = auth.user.id;
+    const customerEmail = auth.user.email || "customer@lazybriyani.com";
     const safeCustomerId = sanitizeCustomerId(customerId);
 
     const host = request.headers.get("host") || "localhost:3000";
@@ -102,7 +111,7 @@ export async function POST(request: Request) {
       orderId,
       amount: validatedAmount,
       customerId: safeCustomerId,
-      customerEmail: customerEmail || "guest@lazybiryani.com",
+      customerEmail,
       customerPhone: customerPhone || "9999999999",
       returnUrl,
       description: `Lazy Biryani Order ${orderId}`,
@@ -110,11 +119,10 @@ export async function POST(request: Request) {
 
     // Record or update order in Supabase if items are provided
     if (items && address) {
-      const isUuid = typeof customerId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customerId);
       const { error: dbError } = await supabaseAdmin.from("orders").upsert({
         id: orderId,
-        user_id: isUuid ? customerId : null,
-        user_name: customerEmail?.split("@")[0] || "Customer",
+        user_id: customerId,
+        user_name: auth.profile.name || customerEmail.split("@")[0] || "Customer",
         items,
         total: validatedAmount,
         status: "pending",

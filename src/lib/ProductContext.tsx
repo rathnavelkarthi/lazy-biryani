@@ -8,26 +8,26 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
-import { supabase } from "./supabase";
 import { products as defaultProducts, type Product } from "./products";
+import { useAuth } from "./AuthContext";
 
 interface ProductContextType {
   products: Product[];
   loading: boolean;
-  addProduct: (product: Product) => Promise<void>;
-  updateProduct: (id: string, updates: Partial<Product>) => Promise<void>;
-  deleteProduct: (id: string) => Promise<void>;
-  toggleAvailability: (id: string) => Promise<void>;
+  addProduct: (product: Product) => Promise<{ error?: string }>;
+  updateProduct: (id: string, updates: Partial<Product>) => Promise<{ error?: string }>;
+  deleteProduct: (id: string) => Promise<{ error?: string }>;
+  toggleAvailability: (id: string) => Promise<{ error?: string }>;
   refetch: () => Promise<void>;
 }
 
 const ProductContext = createContext<ProductContextType>({
   products: [],
   loading: true,
-  addProduct: async () => {},
-  updateProduct: async () => {},
-  deleteProduct: async () => {},
-  toggleAvailability: async () => {},
+  addProduct: async () => ({}),
+  updateProduct: async () => ({}),
+  deleteProduct: async () => ({}),
+  toggleAvailability: async () => ({}),
   refetch: async () => {},
 });
 
@@ -36,19 +36,20 @@ function dbToProduct(row: Record<string, unknown>): Product {
     id: row.id as string,
     name: row.name as string,
     slug: row.slug as string,
-    price: row.price as number,
-    originalPrice: row.original_price as number,
-    description: row.description as string,
-    spiceLevel: row.spice_level as 1 | 2 | 3 | 4 | 5,
-    image: row.image as string,
+    price: Number(row.price),
+    originalPrice: Number(row.original_price || row.price),
+    description: (row.description as string) || "",
+    spiceLevel: (Number(row.spice_level) || 3) as 1 | 2 | 3 | 4 | 5,
+    image: (row.image as string) || "/images/generated/product-chicken.png",
     tag: (row.tag as string) || undefined,
-    available: row.available as boolean,
+    available: Boolean(row.available),
   };
 }
 
 export function ProductProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<Product[]>(defaultProducts);
   const [loading, setLoading] = useState(true);
+  const { getAuthHeaders } = useAuth();
 
   const fetchProducts = useCallback(async () => {
     try {
@@ -62,22 +63,7 @@ export function ProductProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch {
-      // fallback to direct client query below
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from("products")
-        .select("*")
-        .order("created_at", { ascending: true });
-
-      if (!error && data && data.length > 0) {
-        setProducts(data.map(dbToProduct));
-        setLoading(false);
-        return;
-      }
-    } catch {
-      // Fall back to default products below
+      // ignore
     }
 
     setProducts(defaultProducts);
@@ -88,100 +74,111 @@ export function ProductProvider({ children }: { children: ReactNode }) {
     fetchProducts();
   }, [fetchProducts]);
 
-  const addProduct = useCallback(async (product: Product) => {
-    // Optimistic UI update
-    setProducts((prev) => [...prev, product]);
-
-    try {
-      const res = await fetch("/api/admin/products", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(product),
-      });
-
-      if (!res.ok) {
-        // Fallback to direct client insert if API fails
-        await supabase.from("products").insert({
-          id: product.id,
-          name: product.name,
-          slug: product.slug,
-          price: product.price,
-          original_price: product.originalPrice,
-          description: product.description,
-          spice_level: product.spiceLevel,
-          image: product.image,
-          tag: product.tag || null,
-          available: product.available,
+  const addProduct = useCallback(
+    async (product: Product) => {
+      // H2 fix: Mutations must go exclusively through verified server API routes with auth header.
+      // Removed all direct client-side database inserts.
+      try {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch("/api/admin/products", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify(product),
         });
+
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setProducts((prev) => [...prev, json.product ? dbToProduct(json.product) : product]);
+          return {};
+        }
+        return { error: json.error || "Failed to add product" };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Network error adding product";
+        return { error: msg };
       }
-    } catch (err) {
-      console.warn("Product add API error:", err);
-    }
-  }, []);
+    },
+    [getAuthHeaders]
+  );
 
-  const updateProduct = useCallback(async (id: string, updates: Partial<Product>) => {
-    // Optimistically update UI immediately
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
-    );
+  const updateProduct = useCallback(
+    async (id: string, updates: Partial<Product>) => {
+      // H2 fix: Mutations go through authenticated server API only
+      try {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch("/api/admin/products", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({ id, ...updates }),
+        });
 
-    try {
-      const res = await fetch("/api/admin/products", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ...updates }),
-      });
-
-      if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
-        console.warn("Product update API returned error:", json);
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
+          );
+          return {};
+        }
+        return { error: json.error || "Failed to update product" };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Network error updating product";
+        return { error: msg };
       }
-    } catch (err) {
-      console.warn("Product update API error:", err);
-    }
-  }, []);
+    },
+    [getAuthHeaders]
+  );
 
-  const deleteProduct = useCallback(async (id: string) => {
-    // Optimistic UI update
-    setProducts((prev) => prev.filter((p) => p.id !== id));
+  const deleteProduct = useCallback(
+    async (id: string) => {
+      // H2 fix: Mutations go through authenticated server API only
+      try {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch(`/api/admin/products?id=${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: authHeaders,
+        });
 
-    try {
-      const res = await fetch(`/api/admin/products?id=${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-
-      if (!res.ok) {
-        await supabase.from("products").delete().eq("id", id);
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setProducts((prev) => prev.filter((p) => p.id !== id));
+          return {};
+        }
+        return { error: json.error || "Failed to delete product" };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Network error deleting product";
+        return { error: msg };
       }
-    } catch (err) {
-      console.warn("Product delete API error:", err);
-    }
-  }, []);
+    },
+    [getAuthHeaders]
+  );
 
-  const toggleAvailability = useCallback(async (id: string) => {
-    const product = products.find((p) => p.id === id);
-    if (!product) return;
-    const newAvailable = !product.available;
+  const toggleAvailability = useCallback(
+    async (id: string) => {
+      const product = products.find((p) => p.id === id);
+      if (!product) return { error: "Product not found" };
+      const newAvailable = !product.available;
 
-    // Optimistic UI update
-    setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, available: newAvailable } : p))
-    );
-
-    try {
-      await fetch("/api/admin/products", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, available: newAvailable }),
-      });
-    } catch (err) {
-      console.warn("Toggle availability error:", err);
-    }
-  }, [products]);
+      return updateProduct(id, { available: newAvailable });
+    },
+    [products, updateProduct]
+  );
 
   return (
     <ProductContext.Provider
-      value={{ products, loading, addProduct, updateProduct, deleteProduct, toggleAvailability, refetch: fetchProducts }}
+      value={{
+        products,
+        loading,
+        addProduct,
+        updateProduct,
+        deleteProduct,
+        toggleAvailability,
+        refetch: fetchProducts,
+      }}
     >
       {children}
     </ProductContext.Provider>

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@/lib/AuthContext";
 import { BrutalistButton } from "@/components/ui/BrutalistButton";
 
@@ -46,6 +47,11 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      if (password.length < 10) {
+        setError("Password must be at least 10 characters long.");
+        return;
+      }
+
       if (mode === "signup") {
         if (!name.trim()) {
           setError("Name is required");
@@ -74,46 +80,19 @@ export default function LoginPage() {
     }
   };
 
-  const fillDemo = async (type: "admin" | "user") => {
-    setMode("login");
-    setError("");
-    setLoading(true);
-
-    const demoEmail = type === "admin" ? "admin@lazybiryani.com" : "user@lazybiryani.com";
-    const demoPassword = type === "admin" ? "admin123" : "user123";
-
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-
-    try {
-      const result = await login(demoEmail, demoPassword);
-      if (result.error) {
-        setError(result.error);
-        return;
-      }
-      if (result.user?.role === "admin") {
-        router.push("/admin");
-      } else {
-        router.push("/menu");
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-background flex items-center justify-center px-4 py-12 diagonal-stripes">
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <a href="/" className="inline-flex items-center gap-2">
+          <Link href="/" className="inline-flex items-center gap-2">
             <span className="bg-secondary text-white w-10 h-10 flex items-center justify-center text-xl font-black">
               L
             </span>
             <span className="text-2xl font-black text-primary tracking-tighter font-[family-name:var(--font-plus-jakarta-sans)]">
               Lazy Biryani
             </span>
-          </a>
+          </Link>
         </div>
 
         {/* Login/Signup card */}
@@ -152,26 +131,6 @@ export default function LoginPage() {
               ? "Sign in to order or manage the shop."
               : "Join the lazy biryani revolution."}
           </p>
-
-          {/* Demo credential buttons (login only) */}
-          {mode === "login" && (
-            <div className="flex gap-3 mb-6">
-              <button
-                type="button"
-                onClick={() => fillDemo("user")}
-                className="flex-1 bg-tertiary-container text-on-tertiary-container border-2 border-[#333333] px-3 py-2 text-xs font-black uppercase tracking-wider hover:brightness-95 transition-all"
-              >
-                Demo User
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo("admin")}
-                className="flex-1 bg-primary-container text-on-primary-container border-2 border-[#333333] px-3 py-2 text-xs font-black uppercase tracking-wider hover:brightness-95 transition-all"
-              >
-                Demo Admin
-              </button>
-            </div>
-          )}
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {mode === "signup" && (
@@ -212,9 +171,9 @@ export default function LoginPage() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === "signup" ? "Min 6 characters" : "Enter password"}
+                placeholder={mode === "signup" ? "Minimum 10 characters" : "Enter password"}
                 required
-                minLength={6}
+                minLength={10}
                 className="w-full bg-surface border-4 border-[#333333] px-4 py-3 text-base font-bold focus:outline-none focus:border-primary transition-colors"
               />
             </div>
@@ -247,35 +206,12 @@ export default function LoginPage() {
               Forgot your password?
             </button>
           )}
-
-          {/* Demo credentials info (login only) */}
-          {mode === "login" && (
-            <div className="mt-6 bg-surface-container border-2 border-outline-variant p-4">
-              <h3 className="text-xs font-black uppercase tracking-widest text-on-surface mb-2">
-                Demo Credentials
-              </h3>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-on-surface-variant">User:</span>
-                  <span className="font-bold text-on-surface">
-                    user@lazybiryani.com / user123
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-on-surface-variant">Admin:</span>
-                  <span className="font-bold text-on-surface">
-                    admin@lazybiryani.com / admin123
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
 
         <p className="text-center text-xs text-on-surface-variant mt-4">
-          <a href="/" className="font-bold hover:text-primary transition-colors">
+          <Link href="/" className="font-bold hover:text-primary transition-colors">
             &larr; Back to home
-          </a>
+          </Link>
         </p>
       </div>
 

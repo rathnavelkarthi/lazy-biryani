@@ -164,7 +164,7 @@ export async function createSmartGatewaySession(req: SmartGatewayOrderRequest): 
     amount: amountStr,
     currency: "INR",
     customer_id: req.customerId,
-    customer_email: req.customerEmail || "guest@lazybiryani.com",
+    customer_email: req.customerEmail || "guest@lazybriyani.com",
     customer_phone: req.customerPhone || "9999999999",
     payment_page_client_id: clientId,
     action: "paymentPage",
@@ -283,13 +283,16 @@ export function verifySmartGatewaySignature(
   params: Record<string, string>,
   receivedSignature: string
 ): boolean {
-  if (IS_TEST_MODE && receivedSignature.startsWith("test_sig_")) {
-    return true;
+  // Reject missing signatures and any test simulation signatures (C3 fix)
+  if (!receivedSignature || receivedSignature.startsWith("test_sig_") || receivedSignature === "test_sig_hdfc_smartgateway_pass") {
+    return false;
   }
   const secretKey = RESPONSE_KEY || API_KEY;
   const calculatedSignature = generateHMACSignature(params, secretKey);
-  return crypto.timingSafeEqual(
-    Buffer.from(calculatedSignature),
-    Buffer.from(receivedSignature)
-  );
+  const bufCalc = Buffer.from(calculatedSignature, "utf-8");
+  const bufRecv = Buffer.from(receivedSignature, "utf-8");
+  if (bufCalc.length !== bufRecv.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufCalc, bufRecv);
 }

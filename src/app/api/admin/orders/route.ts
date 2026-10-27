@@ -1,7 +1,14 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { requireAdmin } from "@/lib/auth-server";
 
-export async function GET() {
+export async function GET(request: Request) {
+  // C2 fix: Admin authentication and role verification required
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+
   try {
     const { data, error } = await supabaseAdmin
       .from("orders")
@@ -20,12 +27,26 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
+  // C2 fix: Admin authentication and role verification required
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+
   try {
     const { orderId, status } = await request.json();
 
     if (!orderId || !status) {
       return NextResponse.json(
         { error: "orderId and status are required" },
+        { status: 400 }
+      );
+    }
+
+    const validStatuses = ["pending", "preparing", "out_for_delivery", "delivered", "cancelled"];
+    if (!validStatuses.includes(status)) {
+      return NextResponse.json(
+        { error: `Invalid status. Must be one of: ${validStatuses.join(", ")}` },
         { status: 400 }
       );
     }

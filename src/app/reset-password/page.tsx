@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@/lib/AuthContext";
 import { BrutalistButton } from "@/components/ui/BrutalistButton";
 
@@ -45,14 +46,14 @@ export default function ResetPasswordPage() {
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <a href="/" className="inline-flex items-center gap-2">
+          <Link href="/" className="inline-flex items-center gap-2">
             <span className="bg-secondary text-white w-10 h-10 flex items-center justify-center text-xl font-black">
               L
             </span>
             <span className="text-2xl font-black text-primary tracking-tighter font-[family-name:var(--font-plus-jakarta-sans)]">
               Lazy Biryani
             </span>
-          </a>
+          </Link>
         </div>
 
         <div className="bg-surface-container-lowest border-4 border-[#333333] brutalist-shadow p-6 sm:p-8">

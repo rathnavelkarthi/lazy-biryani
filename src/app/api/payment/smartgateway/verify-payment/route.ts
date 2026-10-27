@@ -11,7 +11,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "orderId is required" }, { status: 400 });
     }
 
-    const isTestMode = process.env.NEXT_PUBLIC_SMARTGATEWAY_TEST_MODE !== "false";
+    // C3 fix: Explicitly reject test simulation signatures
+    if (signature && (signature.startsWith("test_sig_") || signature === "test_sig_hdfc_smartgateway_pass")) {
+      return NextResponse.json(
+        { error: "Invalid payment signature. Test simulation signatures are rejected.", orderId },
+        { status: 400 }
+      );
+    }
+
+    const isTestMode = process.env.NEXT_PUBLIC_SMARTGATEWAY_TEST_MODE === "true";
 
     // Normalise incoming status parameters
     const upperParamStatus = (status || "").toUpperCase();
@@ -189,22 +197,19 @@ export async function POST(request: Request) {
       );
     }
 
-    // 5) Verify signature if in production mode for charged transactions
+    // 5) Verify payment validity (C3 fix):
+    // Payment must be confirmed either by server-to-server gateway dual-inquiry OR valid HMAC signature.
     let isValid = false;
-    if (isTestMode) {
-      isValid = isChargedGateway || isChargedParam;
-    } else if (isChargedGateway || isChargedParam) {
-      if (signature) {
-        const verifyParams: Record<string, string> = {
-          orderId,
-          paymentId: paymentId || "",
-          status: status || "CHARGED",
-        };
-        isValid = verifySmartGatewaySignature(verifyParams, signature);
-      } else {
-        // Dual-inquiry confirmed CHARGED directly with HDFC server
-        isValid = isChargedGateway;
-      }
+    if (signature) {
+      const verifyParams: Record<string, string> = {
+        orderId,
+        paymentId: paymentId || "",
+        status: status || "CHARGED",
+      };
+      isValid = verifySmartGatewaySignature(verifyParams, signature);
+    } else if (isChargedGateway) {
+      // Confirmed directly with HDFC SmartGateway server via inquiryOrderStatus
+      isValid = true;
     }
 
     if (!isValid) {

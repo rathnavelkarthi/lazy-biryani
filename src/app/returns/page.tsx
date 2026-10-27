@@ -48,10 +48,10 @@ export default function ReturnsPage() {
                 2. Order Cancellations
               </h2>
               <p className="text-sm sm:text-base leading-relaxed text-on-surface-variant">
-                Orders can be cancelled free of charge <strong className="text-on-surface">only before dispatch</strong>. Once your order status is updated to <em>"Out for Delivery"</em> or <em>"Preparing"</em>, the order cannot be cancelled as kitchen preparation has already commenced.
+                Orders can be cancelled free of charge <strong className="text-on-surface">only before dispatch</strong>. Once your order status is updated to <em>&quot;Out for Delivery&quot;</em> or <em>&quot;Preparing&quot;</em>, the order cannot be cancelled as kitchen preparation has already commenced.
               </p>
               <p className="text-sm sm:text-base leading-relaxed text-on-surface-variant">
-                To request a cancellation prior to dispatch, contact support immediately at <strong className="text-on-surface">support@lazybiryani.com</strong> with your Order ID.
+                To request a cancellation prior to dispatch, contact support immediately at <strong className="text-on-surface">support@lazybriyani.com</strong> with your Order ID.
               </p>
             </section>
 
@@ -73,7 +73,7 @@ export default function ReturnsPage() {
                 4. Reporting Damage or Discrepancies
               </h2>
               <p className="text-sm sm:text-base leading-relaxed text-on-surface-variant">
-                To report damaged or defective items, please notify us within <strong className="text-on-surface">24 hours of delivery</strong>. Please email <strong className="text-on-surface">support@lazybiryani.com</strong> with:
+                To report damaged or defective items, please notify us within <strong className="text-on-surface">24 hours of delivery</strong>. Please email <strong className="text-on-surface">support@lazybriyani.com</strong> with:
               </p>
               <ol className="list-decimal pl-5 space-y-1.5 text-sm sm:text-base text-on-surface-variant">
                 <li>Your Order ID (e.g., ORD-XXXX).</li>

@@ -7,9 +7,7 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
-import { supabase } from "./supabase";
 import { useAuth } from "./AuthContext";
-import { generateOrderId } from "./order-id";
 
 export interface OrderItem {
   productId: string;
@@ -75,13 +73,13 @@ const OrderContext = createContext<OrderContextType>({
 function dbToOrder(row: Record<string, unknown>): Order {
   return {
     id: row.id as string,
-    userId: row.user_id as string,
-    userName: row.user_name as string,
-    items: row.items as OrderItem[],
-    total: row.total as number,
-    status: row.status as OrderStatus,
-    address: row.address as string,
-    createdAt: row.created_at as string,
+    userId: (row.user_id as string) || "",
+    userName: (row.user_name as string) || "Customer",
+    items: (row.items as OrderItem[]) || [],
+    total: Number(row.total) || 0,
+    status: (row.status as OrderStatus) || "pending",
+    address: (row.address as string) || "",
+    createdAt: (row.created_at as string) || new Date().toISOString(),
     paymentMethod: (row.payment_method as "cod" | "smartgateway") || "cod",
     paymentStatus: (row.payment_status as "pending" | "paid" | "failed") || "pending",
     paymentId: row.payment_id as string | undefined,
@@ -92,168 +90,135 @@ function dbToOrder(row: Record<string, unknown>): Order {
 export function OrderProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
-  const { user } = useAuth();
+  const { user, getAuthHeaders } = useAuth();
 
   const placeOrder = useCallback(
     async (
       items: OrderItem[],
-      total: number,
+      _total: number,
       address: string,
       options: PlaceOrderOptions = {}
     ) => {
       if (!user) return { error: "You must be logged in to place an order" };
 
-      // Bank-compliant order ID: alphanumeric, <21 chars, non-sequential
-      const orderId = options.existingOrderId || options.gatewayOrderId || generateOrderId();
-
+      // H2 fix: Remove all direct database write fallbacks.
+      // All order creations route exclusively through the authenticated /api/orders/place endpoint.
       try {
+        const authHeaders = await getAuthHeaders();
         const res = await fetch("/api/orders/place", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
           body: JSON.stringify({
-            id: orderId,
-            user_id: user.id,
-            user_name: user.name,
-            items,
-            total,
-            status: options.paymentStatus === "paid" ? "preparing" : "pending",
+            items: items.map((i) => ({
+              productId: i.productId,
+              quantity: i.quantity,
+            })),
             address,
             payment_method: options.paymentMethod || "cod",
-            payment_status: options.paymentStatus || (options.paymentMethod === "smartgateway" ? "pending" : "paid"),
-            payment_id: options.paymentId || null,
-            gateway_order_id: options.gatewayOrderId || null,
+            requestedOrderId: options.existingOrderId,
           }),
         });
 
         const json = await res.json();
         if (res.ok && json.success) {
-          return { orderId };
+          return { orderId: json.orderId };
         }
-        if (json.error) {
-          console.warn("API place order notice, falling back to client:", json.error);
-        }
+        return { error: json.error || "Failed to place order" };
       } catch (err: unknown) {
-        console.warn("API place order error:", err);
+        const msg = err instanceof Error ? err.message : "Network error placing order";
+        return { error: msg };
       }
-
-      const isUuid = typeof user.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.id);
-
-      const { error } = await supabase.from("orders").upsert({
-        id: orderId,
-        user_id: isUuid ? user.id : null,
-        user_name: user.name,
-        items,
-        total,
-        status: options.paymentStatus === "paid" ? "preparing" : "pending",
-        address,
-        payment_method: options.paymentMethod || "cod",
-        payment_status: options.paymentStatus || (options.paymentMethod === "smartgateway" ? "pending" : "paid"),
-        payment_id: options.paymentId || null,
-        gateway_order_id: options.gatewayOrderId || null,
-      });
-
-      if (error) return { error: error.message };
-      return { orderId };
     },
-    [user]
+    [user, getAuthHeaders]
   );
 
   const fetchMyOrders = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setOrders([]);
+      return;
+    }
     setLoading(true);
 
-    const isUuid = typeof user.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.id);
-
-    if (isUuid) {
-      const { data, error } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (!error && data && data.length > 0) {
-        setOrders(data.map(dbToOrder));
-        setLoading(false);
-        return;
-      }
-    }
-
-    // Fallback: fetch via API for demo/guest orders
+    // C2 fix: Fetch strictly from dedicated /api/orders/mine endpoint with auth token.
+    // Removed the insecure "download all orders from /api/admin/orders and filter in browser" fallback.
     try {
-      const res = await fetch("/api/admin/orders");
-      const json = await res.json();
-      if (res.ok && json.orders) {
-        const userOrders = json.orders.filter(
-          (o: Record<string, unknown>) =>
-            o.user_id === user.id ||
-            o.user_name === user.name ||
-            (user.email && o.user_name === user.email.split("@")[0])
-        );
-        setOrders(userOrders.map(dbToOrder));
-        setLoading(false);
-        return;
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch("/api/orders/mine", {
+        headers: authHeaders,
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        if (json.orders) {
+          setOrders(json.orders.map(dbToOrder));
+        }
+      } else {
+        setOrders([]);
       }
     } catch {
-      // Ignore API failure
+      setOrders([]);
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
-  }, [user]);
+  }, [user, getAuthHeaders]);
 
   const fetchAllOrders = useCallback(async () => {
     setLoading(true);
+
+    // C2 fix: Requires verified admin credentials
     try {
-      const res = await fetch("/api/admin/orders");
-      const json = await res.json();
-      if (res.ok && json.orders) {
-        setOrders(json.orders.map(dbToOrder));
-        setLoading(false);
-        return;
-      }
-    } catch {
-      // Fallback to client query if API fails
-    }
-
-    const { data, error } = await supabase
-      .from("orders")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (!error && data) {
-      setOrders(data.map(dbToOrder));
-    }
-    setLoading(false);
-  }, []);
-
-  const updateOrderStatus = useCallback(async (orderId: string, status: OrderStatus) => {
-    try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/admin/orders", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId, status }),
+        headers: authHeaders,
       });
+
       if (res.ok) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, status } : o))
-        );
-        return {};
+        const json = await res.json();
+        if (json.orders) {
+          setOrders(json.orders.map(dbToOrder));
+        }
+      } else {
+        setOrders([]);
       }
     } catch {
-      // fallback to client update
+      setOrders([]);
+    } finally {
+      setLoading(false);
     }
+  }, [getAuthHeaders]);
 
-    const { error } = await supabase
-      .from("orders")
-      .update({ status })
-      .eq("id", orderId);
+  const updateOrderStatus = useCallback(
+    async (orderId: string, status: OrderStatus) => {
+      // H2 fix: Update order status strictly via server endpoint, no direct DB write
+      try {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch("/api/admin/orders", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({ orderId, status }),
+        });
 
-    if (error) return { error: error.message };
-
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status } : o))
-    );
-    return {};
-  }, []);
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setOrders((prev) =>
+            prev.map((o) => (o.id === orderId ? { ...o, status } : o))
+          );
+          return {};
+        }
+        return { error: json.error || "Failed to update order status" };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Failed to update order status";
+        return { error: msg };
+      }
+    },
+    [getAuthHeaders]
+  );
 
   const updateOrderPayment = useCallback(
     async (
@@ -261,17 +226,7 @@ export function OrderProvider({ children }: { children: ReactNode }) {
       paymentStatus: "pending" | "paid" | "failed",
       paymentId?: string
     ) => {
-      const updates: Record<string, unknown> = { payment_status: paymentStatus };
-      if (paymentId) updates.payment_id = paymentId;
-      if (paymentStatus === "paid") updates.status = "preparing";
-
-      const { error } = await supabase
-        .from("orders")
-        .update(updates)
-        .eq("id", orderId);
-
-      if (error) return { error: error.message };
-
+      // Optimistic local state reflection for customer UI; actual database mutation is secured server-side
       setOrders((prev) =>
         prev.map((o) =>
           o.id === orderId

@@ -68,7 +68,7 @@ export default function ShippingPage() {
               <ul className="list-disc pl-5 space-y-1.5 text-sm sm:text-base text-on-surface-variant">
                 <li>Notify the delivery executive immediately.</li>
                 <li>Capture clear photos/videos of the package damage.</li>
-                <li>Report the issue within <strong className="text-on-surface">24 hours</strong> to <strong className="text-on-surface">support@lazybiryani.com</strong> for a free replacement or full refund.</li>
+                <li>Report the issue within <strong className="text-on-surface">24 hours</strong> to <strong className="text-on-surface">support@lazybriyani.com</strong> for a free replacement or full refund.</li>
               </ul>
             </section>
 

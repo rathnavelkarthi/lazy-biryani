@@ -1,30 +1,30 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { generateHMACSignature } from "@/lib/smartgateway";
+import { verifySmartGatewaySignature } from "@/lib/smartgateway";
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { order_id, status, payment_id, signature } = body;
 
-    const apiKey = process.env.SMARTGATEWAY_API_KEY || "test_api_key_smartgateway_lazybiryani_2026";
-    const isTestMode = process.env.NEXT_PUBLIC_SMARTGATEWAY_TEST_MODE !== "false";
-
     if (!order_id) {
       return NextResponse.json({ error: "Missing order_id" }, { status: 400 });
     }
 
-    if (!isTestMode && signature) {
-      const payloadParams = {
-        order_id,
-        status,
-        payment_id: payment_id || "",
-      };
-      const expectedSignature = generateHMACSignature(payloadParams, apiKey);
+    // C3 Action Item 2: Gateway webhooks are accepted only with a valid signature
+    if (!signature || typeof signature !== "string" || signature.startsWith("test_sig_")) {
+      return NextResponse.json({ error: "Missing or invalid webhook signature" }, { status: 401 });
+    }
 
-      if (expectedSignature !== signature) {
-        return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
-      }
+    const payloadParams: Record<string, string> = {
+      order_id,
+      status: status || "",
+      payment_id: payment_id || "",
+    };
+
+    const isValid = verifySmartGatewaySignature(payloadParams, signature);
+    if (!isValid) {
+      return NextResponse.json({ error: "Webhook signature verification failed" }, { status: 401 });
     }
 
     const isCharged = status === "CHARGED" || status === "SUCCESS";

@@ -28,23 +28,23 @@ export async function GET(request: Request) {
 
     if (isTestMode) {
       // Test mode: read from our database, shaped like the bank's sample status response.
-      let data: any = null;
+      let data: Record<string, unknown> | null = null;
       try {
         const res = await supabaseAdmin
           .from("orders")
           .select("*")
           .eq("id", orderId)
           .maybeSingle();
-        data = res.data;
+        data = res.data as Record<string, unknown> | null;
       } catch (e) {
         console.warn("Supabase fetch fallback in test mode:", e);
       }
 
-      const isPaid = data?.payment_status === "paid";
-      const isFailed = data?.payment_status === "failed";
+      const isPaid = (data?.payment_status as string) === "paid";
+      const isFailed = (data?.payment_status as string) === "failed";
       const amount = data ? Number(data.total) : 349.0;
-      const createdAt = data?.created_at || new Date().toISOString();
-      const txnId = data?.payment_id || (isFailed ? `HDFC_FAILED_${Date.now()}` : `HDFC_TXN_${Date.now()}`);
+      const createdAt = (data?.created_at as string) || new Date().toISOString();
+      const txnId = (data?.payment_id as string) || (isFailed ? `HDFC_FAILED_${Date.now()}` : `HDFC_TXN_${Date.now()}`);
 
       const status = isPaid ? "CHARGED" : isFailed ? "FAILED" : "NEW";
       const statusId = isPaid ? 21 : isFailed ? 22 : 10;

@@ -22,7 +22,7 @@ function ProductModal({
   onClose: () => void;
 }) {
   const isNew = !product;
-  const [form, setForm] = useState<Product>(
+  const [form, setForm] = useState<Product>(() =>
     product || {
       id: `product-${Date.now()}`,
       name: "",

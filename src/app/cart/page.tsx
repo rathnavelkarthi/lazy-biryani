@@ -11,8 +11,6 @@ import { Footer } from "@/components/landing/Footer";
 import { BrutalistButton } from "@/components/ui/BrutalistButton";
 import { AddressForm, type DeliveryAddress } from "@/components/checkout/AddressForm";
 import { useState, useEffect } from "react";
-import { SmartGatewayModal } from "@/components/checkout/SmartGatewayModal";
-import type { SmartGatewaySDKPayload } from "@/lib/smartgateway";
 import { generateOrderId } from "@/lib/order-id";
 
 function OrderSuccess({
@@ -101,23 +99,17 @@ function OrderSuccess({
 export default function CartPage() {
   const { items, updateQuantity, removeItem, clearCart, totalItems, totalPrice } =
     useCart();
-  const { user } = useAuth();
+  const { user, getAuthHeaders } = useAuth();
   const { placeOrder } = useOrders();
   const [ordered, setOrdered] = useState(false);
   const [orderId, setOrderId] = useState("");
   const [orderAmount, setOrderAmount] = useState(0);
-  const [lastPaymentId, setLastPaymentId] = useState("");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<"smartgateway" | "cod">("smartgateway");
   const [showAddress, setShowAddress] = useState(false);
   const [savedAddress, setSavedAddress] = useState<DeliveryAddress | null>(null);
   const [orderError, setOrderError] = useState("");
   const [placing, setPlacing] = useState(false);
-  const [showGatewayModal, setShowGatewayModal] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [gatewaySession, setGatewaySession] = useState<{
-    orderId: string;
-    sdkPayload?: SmartGatewaySDKPayload;
-  } | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -157,14 +149,19 @@ export default function CartPage() {
 
     if (selectedPaymentMethod === "smartgateway") {
       try {
+        const authHeaders = await getAuthHeaders();
         const res = await fetch("/api/payment/smartgateway/create-order", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
           body: JSON.stringify({
             orderId: tempOrderId,
             amount: totalPrice,
             customerId: user.id,
             customerEmail: user.email,
+            customerPhone: savedAddress.phone,
             items: orderItems,
             address: addressStr,
           }),
@@ -179,16 +176,13 @@ export default function CartPage() {
             } catch {
               // ignore
             }
-            // Redirect directly to HDFC SmartGateway payment page at base URL
+            // Redirect directly to HDFC SmartGateway bank payment page
             window.location.href = paymentUrl;
             return;
           }
 
-          setGatewaySession({
-            orderId: tempOrderId,
-            sdkPayload: data.data?.sdkPayload,
-          });
-          setShowGatewayModal(true);
+          // C3 fix: No simulator on production. If paymentUrl is missing, display clear error
+          setOrderError("Unable to initiate bank payment gateway session. Please try again or select Cash on Delivery.");
           setPlacing(false);
           return;
         } else {
@@ -197,7 +191,7 @@ export default function CartPage() {
           return;
         }
       } catch (err: unknown) {
-        setOrderError(err instanceof Error ? err.message : "Payment error");
+        setOrderError(err instanceof Error ? err.message : "Payment connection error");
         setPlacing(false);
         return;
       }
@@ -207,6 +201,7 @@ export default function CartPage() {
     const result = await placeOrder(orderItems, totalPrice, addressStr, {
       paymentMethod: "cod",
       paymentStatus: "pending",
+      existingOrderId: tempOrderId,
     });
 
     if (result.error) {
@@ -215,53 +210,11 @@ export default function CartPage() {
       return;
     }
 
-    setOrderId(result.orderId || "");
+    setOrderId(result.orderId || tempOrderId);
     setOrderAmount(totalPrice);
     setOrdered(true);
     clearCart();
     setPlacing(false);
-  };
-
-  const handleGatewaySuccess = async (paymentId: string) => {
-    setShowGatewayModal(false);
-    setPlacing(true);
-
-    if (!user || !savedAddress || !gatewaySession) return;
-
-    const orderItems = items.map((item) => ({
-      productId: item.product.id,
-      name: item.product.name,
-      price: item.product.price,
-      quantity: item.quantity,
-    }));
-
-    const addressStr = [
-      savedAddress.fullName,
-      savedAddress.addressLine1,
-      savedAddress.addressLine2,
-      savedAddress.landmark,
-      `${savedAddress.city} - ${savedAddress.pincode}`,
-      savedAddress.phone,
-    ].filter(Boolean).join(", ");
-
-    const result = await placeOrder(orderItems, totalPrice, addressStr, {
-      paymentMethod: "smartgateway",
-      paymentStatus: "paid",
-      paymentId,
-      gatewayOrderId: gatewaySession.orderId,
-    });
-
-    setPlacing(false);
-    if (result.error) {
-      setOrderError(result.error);
-      return;
-    }
-
-    setOrderId(result.orderId || gatewaySession.orderId);
-    setOrderAmount(totalPrice);
-    setLastPaymentId(paymentId);
-    setOrdered(true);
-    clearCart();
   };
 
   const handleAddressSubmit = (address: DeliveryAddress) => {
@@ -547,14 +500,17 @@ export default function CartPage() {
                             : "Add Delivery Address"}
                       </BrutalistButton>
 
-                      <p className="text-xs text-on-surface-variant text-center mt-3 flex items-center justify-center gap-1">
-                        <span className="material-symbols-outlined text-sm text-tertiary">
-                          verified_user
-                        </span>
-                        {selectedPaymentMethod === "smartgateway"
-                          ? "256-bit Secure SmartGateway Checkout"
-                          : "Cash on Delivery option"}
-                      </p>
+                      <div className="mt-4 p-3 bg-surface-container border-2 border-outline-variant text-[11px] text-on-surface-variant space-y-1">
+                        <div className="flex items-center gap-1 font-bold text-on-surface">
+                          <span className="material-symbols-outlined text-sm text-tertiary">
+                            shield_lock
+                          </span>
+                          <span>Secure Payment Guarantee</span>
+                        </div>
+                        <p>
+                          We never ask for payments, passwords, or OTPs via email or WhatsApp. All online payments are redirected exclusively to official bank checkout pages.
+                        </p>
+                      </div>
                     </>
                   )}
                 </div>
@@ -563,28 +519,11 @@ export default function CartPage() {
           )}
         </div>
 
-        {/* SmartGateway Modal */}
-        {showGatewayModal && gatewaySession && (
-          <SmartGatewayModal
-            orderId={gatewaySession.orderId}
-            amount={totalPrice}
-            customerEmail={user?.email || "customer@lazybiryani.com"}
-            sdkPayload={gatewaySession.sdkPayload}
-            onSuccess={handleGatewaySuccess}
-            onFailure={(msg) => {
-              setShowGatewayModal(false);
-              setOrderError(msg);
-            }}
-            onClose={() => setShowGatewayModal(false)}
-          />
-        )}
-
         {ordered && (
           <OrderSuccess
             orderId={orderId}
             amount={orderAmount}
             paymentMethod={selectedPaymentMethod}
-            paymentId={lastPaymentId}
           />
         )}
       </main>

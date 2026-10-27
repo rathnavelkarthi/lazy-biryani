@@ -34,6 +34,15 @@ export function Footer() {
           </div>
         </div>
 
+        {/* Security / Anti-Phishing notice (M2 fix) */}
+        <div className="bg-black/30 border border-white/10 p-3 mb-6 text-xs text-white/70 flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-amber-400 text-base">verified_user</span>
+            <span><strong>Security Notice:</strong> We never ask for payment, OTPs, or passwords by email or WhatsApp.</span>
+          </div>
+          <a href="/.well-known/security.txt" className="text-amber-400 underline hover:text-amber-300">security.txt</a>
+        </div>
+
         {/* Divider */}
         <div className="h-[2px] bg-white/10 mb-6" />
 

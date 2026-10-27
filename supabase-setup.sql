@@ -1,5 +1,6 @@
 -- ========================================
--- Lazy Biryani - Database Setup
+-- Lazy Biryani - Hardened Database Setup
+-- Compliant with Security Audit 2026-10-18
 -- ========================================
 
 -- Products table
@@ -35,40 +36,60 @@ CREATE TABLE IF NOT EXISTS orders (
   total INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'preparing', 'out_for_delivery', 'delivered', 'cancelled')),
   address TEXT NOT NULL,
+  payment_method TEXT DEFAULT 'cod',
+  payment_status TEXT DEFAULT 'pending' CHECK (payment_status IN ('pending', 'paid', 'failed')),
+  payment_id TEXT,
+  gateway_order_id TEXT,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+-- Indexes for fast order lookups
+CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_gateway_order_id ON orders(gateway_order_id);
+CREATE INDEX IF NOT EXISTS idx_orders_payment_status ON orders(payment_status);
+
 -- ========================================
--- Row Level Security
+-- Row Level Security (RLS) - Deny By Default
 -- ========================================
 
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
 
--- Products: anyone can read
-CREATE POLICY "products_public_read" ON products
+-- 1) Products policies:
+-- Anyone can read the menu; no inserts/updates/deletes from browser anon key
+DROP POLICY IF EXISTS "products_public_read" ON products;
+DROP POLICY IF EXISTS "products_service_write" ON products;
+
+CREATE POLICY "products_read_all" ON products
   FOR SELECT USING (true);
 
--- Products: service role handles inserts/updates (admin via API routes)
-CREATE POLICY "products_service_write" ON products
-  FOR ALL USING (true) WITH CHECK (true);
+-- 2) Profiles policies:
+-- Users can read only their own profile
+DROP POLICY IF EXISTS "profiles_read_own" ON profiles;
+DROP POLICY IF EXISTS "profiles_insert_own" ON profiles;
+DROP POLICY IF EXISTS "profiles_update_own" ON profiles;
 
--- Profiles: users can read/update their own
 CREATE POLICY "profiles_read_own" ON profiles
   FOR SELECT USING (auth.uid() = id);
 
-CREATE POLICY "profiles_insert_own" ON profiles
-  FOR INSERT WITH CHECK (auth.uid() = id);
-
+-- Users can update only their own profile (name only; role privilege escalation prevented)
 CREATE POLICY "profiles_update_own" ON profiles
-  FOR UPDATE USING (auth.uid() = id);
+  FOR UPDATE USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id AND role = 'user');
 
--- Orders: users can read/create their own
+-- 3) Orders policies:
+-- Customers can read only their own orders
+DROP POLICY IF EXISTS "orders_read_own" ON orders;
+DROP POLICY IF EXISTS "orders_admin_read" ON orders;
+DROP POLICY IF EXISTS "orders_insert_own" ON orders;
+DROP POLICY IF EXISTS "orders_update_own" ON orders;
+DROP POLICY IF EXISTS "orders_service_all" ON orders;
+
 CREATE POLICY "orders_read_own" ON orders
   FOR SELECT USING (auth.uid() = user_id);
 
--- Orders: admins can read all orders
+-- Admins can read all orders
 CREATE POLICY "orders_admin_read" ON orders
   FOR SELECT USING (
     EXISTS (
@@ -77,16 +98,8 @@ CREATE POLICY "orders_admin_read" ON orders
     )
   );
 
-CREATE POLICY "orders_insert_own" ON orders
-  FOR INSERT WITH CHECK (auth.uid() = user_id OR user_id IS NULL);
-
-CREATE POLICY "orders_update_own" ON orders
-  FOR UPDATE USING (auth.uid() = user_id OR user_id IS NULL)
-  WITH CHECK (auth.uid() = user_id OR user_id IS NULL);
-
--- Orders: service role can manage all (for admin)
-CREATE POLICY "orders_service_all" ON orders
-  FOR ALL USING (true) WITH CHECK (true);
+-- H2 fix: No direct browser inserts, updates, or deletes on orders.
+-- All writes are handled strictly server-side using the SUPABASE_SERVICE_ROLE_KEY via verified API endpoints.
 
 -- ========================================
 -- Seed products
@@ -108,7 +121,11 @@ VALUES
    3, '/images/generated/product-egg.png', NULL, true)
 ON CONFLICT (id) DO NOTHING;
 
--- Function to auto-create profile on signup
+-- ========================================
+-- Secure User Profile Provisioning Trigger
+-- H3 fix: Role is forced to 'user'. Never trust raw_user_meta_data role.
+-- ========================================
+
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -117,13 +134,12 @@ BEGIN
     NEW.id,
     COALESCE(NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
     NEW.email,
-    COALESCE(NEW.raw_user_meta_data->>'role', 'user')
+    'user'
   );
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- Trigger on auth signup
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users

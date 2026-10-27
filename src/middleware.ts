@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Handle external gateway POST callbacks to /payment/response or /payment/response/
+  // 1) Handle external gateway POST callbacks to /payment/response or /payment/response/
   if (request.method === "POST" && (pathname === "/payment/response" || pathname === "/payment/response/")) {
     try {
       const contentType = request.headers.get("content-type") || "";
@@ -44,9 +44,30 @@ export async function middleware(request: NextRequest) {
     }
   }
 
+  // 2) Protect admin pages: M3 fix
+  if (pathname.startsWith("/admin")) {
+    const authCookie =
+      request.cookies.get("sb-access-token")?.value ||
+      request.cookies.getAll().find((c) => c.name.startsWith("sb-") && c.name.endsWith("-auth-token"))?.value;
+
+    const authHeader = request.headers.get("authorization");
+
+    // If clearly unauthenticated, redirect to login page immediately
+    if (!authCookie && !authHeader) {
+      const loginUrl = new URL("/login/", request.url);
+      loginUrl.searchParams.set("redirect", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/payment/response", "/payment/response/"],
+  matcher: [
+    "/payment/response",
+    "/payment/response/",
+    "/admin",
+    "/admin/:path*",
+  ],
 };

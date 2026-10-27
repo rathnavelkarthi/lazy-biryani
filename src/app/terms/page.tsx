@@ -132,7 +132,7 @@ export default function TermsPage() {
                   <strong className="text-on-surface">Perishable Food Policy:</strong> Due to the food-grade nature of ready-to-cook mixes and packaged consumables, we do not accept returns on opened or unsealed items. Returns are accepted only for sealed, damaged, or incorrect packages delivered by error.
                 </li>
                 <li>
-                  <strong className="text-on-surface">Cancellations:</strong> Orders can only be cancelled before they are dispatched for delivery. Once an order status transitions to "Out for Delivery" or "Preparing", cancellations are not permitted.
+                  <strong className="text-on-surface">Cancellations:</strong> Orders can only be cancelled before they are dispatched for delivery. Once an order status transitions to &quot;Out for Delivery&quot; or &quot;Preparing&quot;, cancellations are not permitted.
                 </li>
                 <li>
                   <strong className="text-on-surface">Refund Processing:</strong> Approved refunds will be credited back to your original payment method within 5–7 business days.
@@ -158,7 +158,7 @@ export default function TermsPage() {
             {/* Section 8 - Contact Information */}
             <div className="bg-surface-container p-4 border-2 border-[#333333] text-xs font-mono">
               <p className="font-bold text-on-surface">KMK Enterprises — Operating Brand: Lazy Biryani</p>
-              <p className="text-on-surface-variant">Contact Support: support@lazybiryani.com | Legal &amp; Compliance Queries</p>
+              <p className="text-on-surface-variant">Contact Support: support@lazybriyani.com | Legal &amp; Compliance Queries</p>
             </div>
           </div>
         </div>

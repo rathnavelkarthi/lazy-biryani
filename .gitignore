@@ -33,6 +33,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -45,3 +46,14 @@ CLAUDE.md
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local reports & sensitive exports
+*.csv
+*.xlsx
+*.pdf
+all_orders_data.json
+.codex/
+LOOP.md
+STATE.md
+loop-*.md
+

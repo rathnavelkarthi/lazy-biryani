@@ -27,6 +27,8 @@ interface AuthContextType {
   logout: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ error?: string }>;
   updatePassword: (password: string) => Promise<{ error?: string }>;
+  getAccessToken: () => Promise<string | null>;
+  getAuthHeaders: () => Promise<Record<string, string>>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -37,59 +39,37 @@ const AuthContext = createContext<AuthContextType>({
   logout: async () => {},
   resetPassword: async () => ({}),
   updatePassword: async () => ({}),
+  getAccessToken: async () => null,
+  getAuthHeaders: async () => ({}),
 });
 
-const AUTH_STORAGE_KEY = "lazy-biryani-auth-user";
-
-function getStoredUser(): AuthUser | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function storeUser(user: AuthUser | null) {
-  if (typeof window === "undefined") return;
-  try {
-    if (user) {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    } else {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    }
-  } catch {
-    // ignore
-  }
-}
-
+/**
+ * Fetch profile from database.
+ * H3 & M3 fix: Role is determined EXCLUSIVELY by the profiles table in Supabase.
+ * Never trust email substrings or user-supplied metadata. Default to 'user'.
+ */
 async function fetchProfile(supabaseUser: SupabaseUser): Promise<AuthUser> {
+  let role: UserRole = "user";
+  let name = (supabaseUser.user_metadata?.name as string) || supabaseUser.email?.split("@")[0] || "User";
+
   try {
     const { data, error } = await supabase
       .from("profiles")
       .select("name, role")
       .eq("id", supabaseUser.id)
-      .single();
+      .maybeSingle();
 
     if (!error && data) {
-      return {
-        id: supabaseUser.id,
-        email: supabaseUser.email ?? "",
-        name: data.name,
-        role: (data.role as UserRole) || (supabaseUser.email?.includes("admin") ? "admin" : "user"),
-      };
+      if (data.role === "admin") {
+        role = "admin";
+      }
+      if (data.name) {
+        name = data.name;
+      }
     }
   } catch {
-    // Fallback to user_metadata below
+    // Keep safe default 'user'
   }
-
-  const name =
-    (supabaseUser.user_metadata?.name as string) ||
-    supabaseUser.email?.split("@")[0] ||
-    "User";
-  const role = ((supabaseUser.user_metadata?.role as string) ||
-    (supabaseUser.email?.includes("admin") ? "admin" : "user")) as UserRole;
 
   return {
     id: supabaseUser.id,
@@ -103,44 +83,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Sync user state with localStorage
-  const setAndStoreUser = (u: AuthUser | null) => {
-    setUser(u);
-    storeUser(u);
+  const getAccessToken = async (): Promise<string | null> => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      return session?.access_token || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const getAuthHeaders = async (): Promise<Record<string, string>> => {
+    const token = await getAccessToken();
+    if (!token) return {};
+    return { Authorization: `Bearer ${token}` };
   };
 
   useEffect(() => {
-    // Read cached user immediately on mount
-    const cached = getStoredUser();
-    if (cached) {
-      setUser(cached);
-    }
-
-    // Check initial Supabase session
+    // M3 fix: Never trust unverified user/role saved in browser localStorage.
+    // Verify session directly with Supabase on every load.
     supabase.auth
       .getSession()
       .then(async ({ data: { session } }) => {
         if (session?.user) {
           const profile = await fetchProfile(session.user);
-          setAndStoreUser(profile);
-        } else if (!cached) {
+          setUser(profile);
+        } else {
           setUser(null);
         }
         setLoading(false);
       })
       .catch(() => {
+        setUser(null);
         setLoading(false);
       });
 
-    // Listen for auth changes
+    // Listen for auth state changes
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === "SIGNED_OUT") {
-        setAndStoreUser(null);
+      if (event === "SIGNED_OUT" || !session?.user) {
+        setUser(null);
       } else if (session?.user) {
         const profile = await fetchProfile(session.user);
-        setAndStoreUser(profile);
+        setUser(profile);
       }
     });
 
@@ -148,35 +133,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = async (email: string, password: string) => {
-    // Instant demo mode fallback
-    if (email === "user@lazybiryani.com" && password === "user123") {
-      const demoUser: AuthUser = {
-        id: "6a17cf53-0e3f-40f7-a57f-441d3f3587ff",
-        email: "user@lazybiryani.com",
-        name: "Hungry Student",
-        role: "user",
-      };
-      setAndStoreUser(demoUser);
-      supabase.auth.signInWithPassword({ email, password }).catch(() => {});
-      return { user: demoUser };
-    }
-
-    if (email === "admin@lazybiryani.com" && password === "admin123") {
-      const demoAdmin: AuthUser = {
-        id: "7b28df64-1f4g-51g8-b68g-552e4g4698gg",
-        email: "admin@lazybiryani.com",
-        name: "Lazy Admin",
-        role: "admin",
-      };
-      setAndStoreUser(demoAdmin);
-      supabase.auth.signInWithPassword({ email, password }).catch(() => {});
-      return { user: demoAdmin };
-    }
-
+    // C1 fix: Deleted all hard-coded mock credentials and client-side bypasses.
+    // Every login must authenticate against Supabase Auth.
     try {
       const authPromise = supabase.auth.signInWithPassword({ email, password });
       const timeoutPromise = new Promise<{ data: { user: null }; error: { message: string } }>((_, reject) =>
-        setTimeout(() => reject(new Error("Authentication request timed out. Please try again.")), 6000)
+        setTimeout(() => reject(new Error("Authentication request timed out. Please try again.")), 8000)
       );
 
       const { data, error } = await Promise.race([authPromise, timeoutPromise]);
@@ -187,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (data?.user) {
         const profile = await fetchProfile(data.user);
-        setAndStoreUser(profile);
+        setUser(profile);
         return { user: profile };
       }
     } catch (err: unknown) {
@@ -195,15 +157,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: msg };
     }
 
-    return { error: "Login failed" };
+    return { error: "Login failed. Please check your credentials." };
   };
 
   const signup = async (email: string, password: string, name: string) => {
+    // H3 fix: Do not pass role in user metadata; role defaults strictly to 'user' in DB
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        data: { name, role: email.includes("admin") ? "admin" : "user" },
+        data: { name },
       },
     });
 
@@ -212,20 +175,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     if (data.user) {
-      await new Promise((r) => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 400));
       const profile = await fetchProfile(data.user);
       if (profile) {
-        setAndStoreUser(profile);
+        setUser(profile);
         return { user: profile };
       }
     }
 
-    return { error: "Signup failed" };
+    return { error: "Signup completed. Please check your email to verify your account." };
   };
 
   const logout = async () => {
     await supabase.auth.signOut().catch(() => {});
-    setAndStoreUser(null);
+    setUser(null);
   };
 
   const resetPassword = async (email: string) => {
@@ -243,7 +206,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, logout, resetPassword, updatePassword }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        login,
+        signup,
+        logout,
+        resetPassword,
+        updatePassword,
+        getAccessToken,
+        getAuthHeaders,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
